@@ -94,9 +94,18 @@ function buildMap(center) {
 function hint(t) { $('#maphint').textContent = t || ''; }
 function setTool(t) { tool = tool === t ? null : t; draft = []; if (tool === 'calib') S._cal = []; hint(HINTS[tool] || ''); redraw(); renderTools(); if (map) map.getContainer().style.cursor = tool ? 'crosshair' : ''; }
 const HINTS = { 'bos-inv': 'Clic donde irá el inversor', 'bos-cuadro': 'Clic donde está el cuadro general', 'bos-contador': 'Clic donde está el contador', 'bos-conex': 'Clic en el punto de conexión a la red', 'bos-via': 'Clic para añadir un punto intermedio del cable (entre cubierta e inversor)', plane: 'Clic en cada esquina del faldón · doble clic o Enter para cerrar · Esc cancela', obstacle: 'Clic en las esquinas del obstáculo · doble clic para cerrar', calib: 'Clic en dos puntos de una medida conocida', panel: 'Clic dentro de una cubierta para añadir una placa', osm: 'Clic sobre un edificio para importar su contorno (OpenStreetMap)' };
+function proposeBos(force) { // propone inversor, cuadro, contador, conexión y recorrido (editable en el mapa)
+  if (!S.planes.length || (!force && S.bos?.inv)) return;
+  const pl = S.planes.slice().sort((x, y) => G.polyArea(y.pts) - G.polyArea(x.pts))[0], c = G.polyCentroid(pl.pts);
+  let best = null; pl.pts.forEach((p, i) => { const q = pl.pts[(i + 1) % pl.pts.length], l = G.dist(p, q); if (!best || l > best.l) best = { p, q, l }; });
+  const m = { x: (best.p.x + best.q.x) / 2, y: (best.p.y + best.q.y) / 2 }, t = { x: (best.q.x - best.p.x) / best.l, y: (best.q.y - best.p.y) / best.l };
+  let n = { x: -t.y, y: t.x }; if ((m.x - c.x) * n.x + (m.y - c.y) * n.y < 0) n = { x: -n.x, y: -n.y };
+  const at = (a_, b_) => ({ x: m.x + n.x * a_ + t.x * b_, y: m.y + n.y * a_ + t.y * b_ });
+  S.bos = { inv: at(2.5, 0), cuadro: at(2.5, 4), contador: at(2.5, 8), conex: at(10, 8), via: [], auto: true };
+}
 function relayout(pl) { // coloca placas automáticamente en el faldón (no toca las colocadas a mano)
   if (!pl || S.panels.some(p => p.plane === pl.id && p.manual)) return;
-  S.panels = S.panels.filter(p => p.plane !== pl.id); S.panels.push(...G.layoutPlane(S, pl));
+  S.panels = S.panels.filter(p => p.plane !== pl.id); S.panels.push(...G.layoutPlane(S, pl)); proposeBos();
 }
 function planeAt(p) { return S.planes.find(pl => G.pointInPoly(p, pl.pts)); }
 function onMapClick(e) {
@@ -111,7 +120,7 @@ function onMapClick(e) {
     mutate(() => { const orient = S._orient || 'V'; S.panels.push({ id: uid(), plane: pl.id, cx: p.x, cy: p.y, orient, model: S.panelIdx, manual: true }); }, { quiet: true }); renderSide(); return;
   }
   if (tool === 'osm') { importOsmAt(p); return; }
-  if (tool?.startsWith('bos-')) { const k = tool.slice(4); mutate(() => { S.bos = S.bos || {}; if (k === 'via') (S.bos.via ||= []).push(p); else S.bos[k] = p; }, { quiet: true }); return; }
+  if (tool?.startsWith('bos-')) { const k = tool.slice(4); mutate(() => { S.bos = S.bos || {}; S.bos.auto = false; if (k === 'via') (S.bos.via ||= []).push(p); else S.bos[k] = p; }, { quiet: true }); return; }
 }
 function onMapMove(e) {
   cursorLL = e.latlng;
@@ -338,7 +347,8 @@ function renderSide() {
   if (step === 4) {
     const m = S.catalog[S.panelIdx], kwp = S.panels.reduce((a, p) => a + (S.catalog[p.model ?? S.panelIdx]?.wp || 0), 0) / 1000;
     h = `<h3>4 · Placas</h3><div class="row"><label>Modelo <select id="pmodel">${S.catalog.map((c, i) => `<option value="${i}" ${i === S.panelIdx ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>
-    <div class="row"><button class="b" data-act="autolay">⚡ Colocar automáticamente (todas las cubiertas)</button></div>
+    <div class="row"><button class="b" data-act="autolay">⚡ Colocar todas las placas (aprovecha toda la cubierta)</button></div>
+    <div class="row"><button class="b alt" data-act="autobos">🔌 Proponer inversor, cuadro, contador y recorrido</button></div><div class="note">Se proponen solos al colocar las placas. Puedes moverlos con los botones del mapa.</div>
     <div class="row"><button class="b alt" data-act="autolay1" ${sel?.type === 'plane' ? '' : 'disabled'}>Solo la cubierta seleccionada</button><button class="b alt red" data-act="clearpanels">Quitar todas</button></div>
     <div class="row"><label>Orientación al añadir a mano <select id="orient"><option value="V" ${S._orient !== 'H' ? 'selected' : ''}>Vertical</option><option value="H" ${S._orient === 'H' ? 'selected' : ''}>Horizontal</option></select></label></div>
     <div class="row"><label>Separación entre placas <input type="number" data-sk="gapH" value="${S.settings.gapH}" step="0.01" min="0"> m</label></div>
@@ -719,7 +729,8 @@ const ACT = {
   delobs: (a) => { sel = { type: 'obstacle', id: a.dataset.id }; delSel(); },
   suggaz: (a) => mutate(() => { const pl = S.planes.find(p => p.id === a.dataset.id); pl.az = G.suggestAzimuth(S, pl); }),
   delsel: delSel, rotsel: rotSel,
-  autolay: () => mutate(() => { S.panels = []; S.planes.forEach(pl => S.panels.push(...G.layoutPlane(S, pl))); }),
+  autolay: () => mutate(() => { S.panels = []; S.planes.forEach(pl => S.panels.push(...G.layoutPlane(S, pl))); proposeBos(); }),
+  autobos: () => mutate(() => proposeBos(true)),
   autolay1: () => mutate(() => { S.panels = S.panels.filter(p => p.plane !== sel.id); S.panels.push(...G.layoutPlane(S, S.planes.find(p => p.id === sel.id))); }),
   clearpanels: () => mutate(() => S.panels = []),
   addmodel: () => mutate(() => S.catalog.push({ name: 'Nuevo modelo', w: 1.134, l: 1.762, wp: 450, eff: 21, price: 120 })),

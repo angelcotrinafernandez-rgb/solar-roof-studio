@@ -1,4 +1,4 @@
-const C='srs-v6',F=['./','index.html','style.css','app.js','geo.js','prod.js','render.js','three3d.js','lib/leaflet.js','lib/leaflet.css','lib/three.module.js','lib/OrbitControls.js','lib/jspdf.umd.min.js','lib/jszip.min.js','design.js','manifest.webmanifest'];
+const C='srs-v7',F=['./','index.html','style.css','app.js','geo.js','prod.js','render.js','three3d.js','lib/leaflet.js','lib/leaflet.css','lib/three.module.js','lib/OrbitControls.js','lib/jspdf.umd.min.js','lib/jszip.min.js','design.js','manifest.webmanifest'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(F)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin)return;e.respondWith(fetch(e.request).then(r=>{const c=r.clone();caches.open(C).then(x=>x.put(e.request,c));return r}).catch(()=>caches.match(e.request)))});
