@@ -60,3 +60,34 @@ export function applyMonthly(load, monthly) {
 }
 // flujo de caja a CSV
 export function cashflowCsv(r) { let cum = 0; return 'año;flujo_anual_eur;acumulado_eur\n' + r.cf.map((f, i) => { cum += f; return `${i};${f.toFixed(0)};${cum.toFixed(0)}`; }).join('\n'); }
+
+// Esquema unifilar (SVG) generado con los datos reales del proyecto activo y del diseño eléctrico
+export function unifilarSVG(S, r, kwp) {
+  const x = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const el = r.el, f = (v, d = 1) => Number(v).toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const nInv = r.inv.n || 1, shown = Math.min(r.strings, 6), more = r.strings > shown;
+  const W = 1100, H = 560, tri = el.phases === 3 ? 'III' : 'I+N';
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="system-ui,Arial" font-size="13">
+<rect width="${W}" height="${H}" fill="#fff"/><text x="20" y="28" font-size="18" font-weight="bold">Esquema unifilar · ${x(S.name)}</text>
+<text x="20" y="48" fill="#444">Cliente: ${x(S.client)}${S.address ? ' · ' + x(S.address) : ''} · ${S.origin.lat.toFixed(5)}, ${S.origin.lon.toFixed(5)} · ${new Date().toLocaleDateString('es-ES')}</text>`;
+  // strings
+  for (let i = 0; i < shown; i++) {
+    const y = 90 + i * 55;
+    s += `<rect x="20" y="${y}" width="190" height="34" fill="#eef5ff" stroke="#2c6fbb"/><text x="28" y="${y + 21}">String ${i + 1}: ${r.n} × ${x(S.catalog[S.panelIdx]?.name?.split(' (')[0] || 'placa')}</text><line x1="210" y1="${y + 17}" x2="300" y2="${y + 17}" stroke="#c0392b" stroke-width="2"/>`;
+  }
+  if (more) s += `<text x="28" y="${90 + shown * 55 + 8}" fill="#555">… hasta ${r.strings} strings en total</text>`;
+  const cy = 90 + (shown * 55) / 2 - 20;
+  s += `<line x1="300" y1="95" x2="300" y2="${90 + (shown - 1) * 55 + 17}" stroke="#c0392b" stroke-width="2"/>
+<text x="215" y="82" fill="#c0392b">CC: ${f(r.vocColdStr, 0)} V Voc frío · ${f(r.vmpHotStr, 0)} V Vmp calor</text>
+<rect x="320" y="${cy}" width="150" height="70" fill="#fff7e6" stroke="#b9770e"/><text x="328" y="${cy + 22}">Seccionador CC +</text><text x="328" y="${cy + 40}">fusibles / DPS tipo 2</text><text x="328" y="${cy + 58}" fill="#555">cable ${el.secDC} mm² · ${el.lenDC} m</text>
+<line x1="300" y1="${cy + 35}" x2="320" y2="${cy + 35}" stroke="#c0392b" stroke-width="2"/><line x1="470" y1="${cy + 35}" x2="520" y2="${cy + 35}" stroke="#c0392b" stroke-width="2"/>
+<rect x="520" y="${cy - 25}" width="170" height="120" fill="#e8f8ee" stroke="#1e8449" stroke-width="2"/><text x="530" y="${cy}" font-weight="bold">Inversor${nInv > 1 ? ' ×' + nInv : ''}</text><text x="530" y="${cy + 20}">${f(r.inv.kw, 1)} kW ${tri === 'III' ? 'trifásico' : 'monofásico'}</text><text x="530" y="${cy + 40}">${el.nMppt} MPPT · ${el.mpptMin}-${el.mpptMax} V</text><text x="530" y="${cy + 60}">DC/AC ${f(r.inv.ratio, 2)}</text><text x="530" y="${cy + 80}" fill="#555">${f(kwp, 2)} kWp (${r.nMod} placas)</text>
+<line x1="690" y1="${cy + 35}" x2="730" y2="${cy + 35}" stroke="#1f2d3d" stroke-width="2"/>
+<rect x="730" y="${cy}" width="170" height="70" fill="#fff7e6" stroke="#b9770e"/><text x="738" y="${cy + 22}">Magnetotérmico ${tri} ${r.brk ?? '?'} A</text><text x="738" y="${cy + 40}">Diferencial 30 mA · DPS CA</text><text x="738" y="${cy + 58}" fill="#555">cable ${el.secAC} mm² · ${el.lenAC} m</text>
+<line x1="900" y1="${cy + 35}" x2="940" y2="${cy + 35}" stroke="#1f2d3d" stroke-width="2"/>
+<rect x="940" y="${cy}" width="140" height="70" fill="#f4ecf7" stroke="#7d3c98"/><text x="948" y="${cy + 24}">Cuadro general</text><text x="948" y="${cy + 44}">Contador · Red</text><text x="948" y="${cy + 60}" fill="#555">${el.vac} V</text>
+<text x="20" y="${H - 70}" fill="#444">I CA = ${f(r.iAC, 1)} A · Caída CC ${f(r.dc.pct, 2)} % · Caída CA ${f(r.ac.pct, 2)} % (cálculo de este proyecto, paso 7)</text>
+<text x="20" y="${H - 48}" fill="#b03a2e">Esquema de principio orientativo con protecciones tipo. Los datos del inversor son de ejemplo salvo que se hayan copiado de su ficha.</text>
+<text x="20" y="${H - 28}" fill="#b03a2e">Debe validarlo un instalador autorizado (REBT) antes de ejecutarlo.</text></svg>`;
+  return s;
+}

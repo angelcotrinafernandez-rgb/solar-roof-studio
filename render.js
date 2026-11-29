@@ -101,6 +101,11 @@ export async function drawPlano(S, prod, opts = {}) {
   // etiquetas de strings
   ctx.textAlign = 'center'; ctx.font = 'bold 26px sans-serif';
   if (!opts.heat && st.length <= 40) st.forEach(s => { const c = polyCentroid(s.panels.map(p => ({ x: p.cx, y: p.cy }))), q = P(c); ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(q.x - 30, q.y - 18, 60, 34); ctx.fillStyle = '#111'; ctx.fillText('S' + s.id, q.x, q.y + 9); });
+  // cableado de strings sobre el tejado (orden real de conexión) y salida hacia el inversor
+  if (!opts.heat) { const exit = bosChain(S).exit; st.forEach((s, i) => { const col = SCOL[s.id % SCOL.length], pp = s.panels.map(p => P({ x: p.cx, y: p.cy })); if (!pp.length) return;
+    ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 7; ctx.beginPath(); pp.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke();
+    if (exit) { const e = P(exit), l = pp[pp.length - 1]; ctx.setLineDash([16, 10]); ctx.strokeStyle = '#e74c3c'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(e.x, e.y); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#c0392b'; ctx.fillText('+', pp[0].x, pp[0].y - 8); ctx.fillStyle = '#111'; ctx.fillText('−', pp[pp.length - 1].x, pp[pp.length - 1].y - 8); ctx.textAlign = 'left'; }); }
   // cotas
   ctx.font = 'bold 28px sans-serif';
   S.planes.forEach(pl => {
@@ -184,7 +189,7 @@ table{border-collapse:collapse;width:100%;font-size:clamp(13px,1.5vw,18px);margi
 .logo{max-height:90px;max-width:260px;border:0;align-self:flex-start}.note{font-size:14px;color:#556}@media print{section{min-height:auto;page-break-after:always}}
 .hint{position:fixed;right:12px;bottom:8px;font-size:12px;color:#889}
 </style></head><body>
-<section>${S.brand.logo ? `<img class="logo" src="${S.brand.logo}">` : ''}<small>${S.brand.company || ''}</small><h1>Propuesta de instalación solar</h1><p style="font-size:1.6em;margin:0">${S.name}</p><p>${S.client ? 'Cliente: ' + S.client : ''}<br>${new Date().toLocaleDateString('es-ES')}</p>
+<section>${S.brand.logo ? `<img class="logo" src="${S.brand.logo}">` : ''}<small>${S.brand.company || ''}</small><h1>Propuesta de instalación solar</h1><p style="font-size:1.6em;margin:0">${S.name}</p><p>${S.client ? 'Cliente: ' + S.client : ''}${S.address ? '<br>' + S.address : ''}<br>${new Date().toLocaleDateString('es-ES')}</p>
 <div class="kpis"><div class="kpi"><b>${fmt(prod?.kwp || 0, 2)} kWp</b>potencia</div><div class="kpi"><b>${S.panels.length}</b>placas</div><div class="kpi"><b>${fmt(prod?.total || 0, 0)} kWh</b>producción anual${prod?.estimate ? ' (estimación)' : ''}</div>${scen?.[0] ? `<div class="kpi"><b>${scen[0].payback ? fmt(scen[0].payback, 1) + ' años' : '> 25'}</b>amortización</div>` : ''}</div></section>
 ${scen && scen.length ? (() => { const a = scen[0], e = S.econ; return sec('Resumen para el cliente', `<div class="kpis"><div class="kpi"><b>${fmt(a.production, 0)} kWh/año</b>energía solar producida</div><div class="kpi"><b>${fmt(a.coverPct, 0)} %</b>de tu consumo (${fmt(e.consumption, 0)} kWh/año) cubierto con sol</div><div class="kpi"><b>${fmt(a.saving, 0)} €/año</b>de ahorro estimado</div><div class="kpi"><b>${a.payback ? fmt(a.payback, 1) + ' años' : 'más de 25 años'}</b>de amortización</div></div>
 <p style="font-size:clamp(16px,2vw,24px)">Inversión estimada ${fmt(a.cost, 0)} €${(a.gross - a.cost) > 1 ? ' (' + fmt(a.gross, 0) + ' € menos ' + fmt(a.gross - a.cost, 0) + ' € de ayudas)' : ''}. En 25 años, beneficio acumulado de ${fmt(a.net25, 0)} €${a.irr != null ? ' (rentabilidad TIR ' + fmt(a.irr * 100, 1) + ' %)' : ''}. Evita unas ${fmt(a.co2, 1)} t de CO₂ al año.</p>${a.selfPct < 60 ? `<p class="warn" style="background:#fff6e0;padding:10px;border-radius:8px"><b>Atención:</b> solo se autoconsume el ${fmt(a.selfPct, 0)} % de lo producido; ${fmt(a.exported, 0)} kWh/año (${fmt(100 - a.selfPct, 0)} %) se verterían a la red a ${e.sell} €/kWh, de ahí ${fmt(a.exported * e.sell, 0)} € de los ${fmt(a.saving, 0)} € anuales. La instalación es grande para el consumo indicado: el resultado depende del precio y de la posibilidad real de vender excedentes.</p>` : ''}<p class="note">Escenario: ${a.name}. Cifras estimadas con datos reales de irradiación y un perfil de consumo supuesto; el ahorro real depende de tus hábitos y de las tarifas futuras.</p>`); })() : ''}
@@ -262,4 +267,60 @@ ${notes.length ? sec('Edificios no incluidos', '<ul>' + notes.map(n => `<li>${e(
 ${sec('Próximos pasos', '<ol><li>Visita técnica a cada edificio para confirmar medidas, cubierta y cuadro eléctrico.</li><li>Presupuesto cerrado y proyecto o memoria técnica según la potencia de cada instalación.</li><li>Trámites con la distribuidora y el ayuntamiento, instalación y legalización.</li></ol>' + (brand.contact ? `<p style="font-size:1.3em"><b>Contacto:</b> ${e(brand.contact)}</p>` : '') + (brand.validity ? `<p class="note">Propuesta válida hasta ${e(brand.validity)}.</p>` : '') + '<p class="note">Orientativa y no vinculante hasta las visitas técnicas.</p>')}
 <script>addEventListener('keydown',e=>{const h=innerHeight;if(['ArrowDown','ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();scrollBy({top:h,behavior:'smooth'})}if(['ArrowUp','ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();scrollBy({top:-h,behavior:'smooth'})}})</script>
 </body></html>`;
+}
+
+// ====== Instalación exterior: recorrido de cables cubierta → inversor → cuadro → contador → punto de conexión ======
+export const BOS_LABELS = { inv: 'Inversor', cuadro: 'Cuadro general', contador: 'Contador', conex: 'Punto de conexión' };
+export function bosChain(S) {
+  const b = S.bos || {}, pts = [], segs = [];
+  if (!b.inv) return { pts, segs, dc: 0, ac: 0, total: 0, exit: null };
+  let exit = null;
+  if (S.panels.length) { let m = 1e18; S.panels.forEach(p => { const d = dist({ x: p.cx, y: p.cy }, b.inv); if (d < m) { m = d; exit = { x: p.cx, y: p.cy }; } }); }
+  if (exit) pts.push({ key: 'roof', label: 'Salida de cubierta', ...exit });
+  (b.via || []).forEach((v, i) => pts.push({ key: 'via', label: 'Punto ' + (i + 1), ...v }));
+  ['inv', 'cuadro', 'contador', 'conex'].forEach(k => { if (b[k]) pts.push({ key: k, label: BOS_LABELS[k], x: b[k].x, y: b[k].y }); });
+  let dc = 0, ac = 0, seenInv = false;
+  for (let i = 1; i < pts.length; i++) {
+    const len = dist(pts[i - 1], pts[i]), kind = seenInv ? 'CA' : 'CC'; if (pts[i].key === 'inv') seenInv = true;
+    segs.push({ a: pts[i - 1], b: pts[i], len, kind }); if (kind === 'CC') dc += len; else ac += len;
+  }
+  return { pts, segs, dc, ac, total: dc + ac, exit };
+}
+const BOS_ICON = { roof: ['#1f4e9c', 'T'], via: ['#555', '·'], inv: ['#1e8449', 'I'], cuadro: ['#b9770e', 'Q'], contador: ['#7d3c98', 'C'], conex: ['#c0392b', 'R'] };
+export async function drawExterior(S, prod) {
+  const ch = bosChain(S), W = 2600, H = 1800, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  const all = []; S.planes.forEach(p => all.push(...p.pts)); ch.pts.forEach(p => all.push(p));
+  if (!all.length) all.push({ x: -20, y: -20 }, { x: 20, y: 20 });
+  const bb = bbox(all), mg = 18; let b0 = { minx: bb.minx - mg, maxx: bb.maxx + mg, miny: bb.miny - mg, maxy: bb.maxy + mg };
+  const area = { x: 40, y: 190, w: 1760, h: 1570 }; let bw = b0.maxx - b0.minx, bh = b0.maxy - b0.miny;
+  // proporción del recuadro
+  const ar = area.w / area.h; if (bw / bh < ar) { const nw = bh * ar, d = (nw - bw) / 2; b0.minx -= d; b0.maxx += d; } else { const nh = bw / ar, d = (nh - bh) / 2; b0.miny -= d; b0.maxy += d; }
+  bw = b0.maxx - b0.minx; bh = b0.maxy - b0.miny;
+  const sc = area.w / bw, P = (p) => ({ x: area.x + (p.x - b0.minx) * sc, y: area.y + (b0.maxy - p.y) * sc });
+  try { const bd = await makeBackdrop(S, b0, 1760); ctx.drawImage(bd, area.x, area.y, area.w, area.h); } catch { }
+  ctx.strokeStyle = '#222'; ctx.lineWidth = 3; ctx.strokeRect(area.x, area.y, area.w, area.h);
+  ctx.fillStyle = S.brand.color || '#0b5ed7'; ctx.fillRect(0, 0, W, 150); ctx.fillStyle = '#fff'; ctx.font = 'bold 56px sans-serif';
+  ctx.fillText('PLANO DE INSTALACIÓN EXTERIOR · ' + (S.name || 'Proyecto'), 40, 78);
+  ctx.font = '30px sans-serif'; ctx.fillText((S.client ? 'Cliente: ' + S.client + '   ' : '') + (S.address ? S.address + '   ' : '') + S.origin.lat.toFixed(5) + ', ' + S.origin.lon.toFixed(5) + '   ' + new Date().toLocaleDateString('es-ES'), 40, 125);
+  S.planes.forEach(pl => { ctx.beginPath(); pl.pts.forEach((p, i) => { const q = P(p); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath(); ctx.fillStyle = planeColor(S, pl.id) + '33'; ctx.fill(); ctx.strokeStyle = planeColor(S, pl.id); ctx.lineWidth = 4; ctx.stroke(); });
+  S.panels.forEach(p => { const g = panelGeom(S, p); if (!g) return; ctx.beginPath(); g.corners.forEach((q, i) => { const z = P(q); i ? ctx.lineTo(z.x, z.y) : ctx.moveTo(z.x, z.y); }); ctx.closePath(); ctx.fillStyle = '#1f4e9ccc'; ctx.fill(); });
+  // cables
+  ch.segs.forEach(s => { const a = P(s.a), c = P(s.b); ctx.strokeStyle = s.kind === 'CC' ? '#e74c3c' : '#111'; ctx.lineWidth = 7; ctx.setLineDash(s.kind === 'CC' ? [] : [22, 12]); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(c.x, c.y); ctx.stroke(); ctx.setLineDash([]);
+    const mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2, t = fmt(s.len, 1) + ' m'; ctx.font = 'bold 30px sans-serif'; const w = ctx.measureText(t).width + 16; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(mx - w / 2, my - 22, w, 38); ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.fillText(t, mx, my + 8); ctx.textAlign = 'left'; });
+  ch.pts.forEach(p => { const q = P(p), [col, ch1] = BOS_ICON[p.key]; ctx.beginPath(); ctx.arc(q.x, q.y, p.key === 'via' ? 9 : 22, 0, 7); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.stroke();
+    if (p.key !== 'via') { ctx.fillStyle = '#fff'; ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(ch1, q.x, q.y + 9); ctx.textAlign = 'left'; ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = '#fff'; const w = ctx.measureText(p.label).width; ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(q.x + 28, q.y - 18, w + 14, 36); ctx.fillStyle = '#fff'; ctx.fillText(p.label, q.x + 35, q.y + 9); } });
+  if (!ch.pts.length) { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(area.x + 60, area.y + 60, 1200, 90); ctx.fillStyle = '#b03a2e'; ctx.font = 'bold 32px sans-serif'; ctx.fillText('Falta marcar el inversor en el mapa (pasos 4 o 5: botón «Inversor»).', area.x + 80, area.y + 115); }
+  // escala
+  let sm = [1, 2, 5, 10, 20, 50, 100, 200].find(v => v * sc > 220) || 200; const sx = area.x + 30, sy = area.y + area.h - 40; ctx.fillStyle = '#fff'; ctx.fillRect(sx - 15, sy - 50, sm * sc + 100, 80); ctx.fillStyle = '#000'; ctx.fillRect(sx, sy, sm * sc, 10); ctx.font = '26px sans-serif'; ctx.fillText('0     ' + sm + ' m', sx, sy - 12);
+  // panel derecho: leyenda y distancias
+  const rx = 1840, rw = W - rx - 40; let y = 220; const line = (t, f = '28px sans-serif', col = '#111', dy = 40) => { ctx.font = f; ctx.fillStyle = col; ctx.fillText(t, rx, y); y += dy; };
+  line('RECORRIDO DE CABLES', 'bold 38px sans-serif', S.brand.color || '#0b5ed7', 56);
+  if (!ch.segs.length) line('Sin tramos todavía.', '28px sans-serif', '#555');
+  ch.segs.forEach(s => { ctx.font = '27px sans-serif'; ctx.fillStyle = '#444'; ctx.fillText(`${s.a.label} → ${s.b.label} (${s.kind})`, rx, y); ctx.fillStyle = '#000'; ctx.font = 'bold 27px sans-serif'; ctx.textAlign = 'right'; ctx.fillText(fmt(s.len, 1) + ' m', rx + rw, y); ctx.textAlign = 'left'; y += 40; });
+  y += 14; line(`Tramo en continua (CC): ${fmt(ch.dc, 1)} m`, 'bold 28px sans-serif'); line(`Tramo en alterna (CA): ${fmt(ch.ac, 1)} m`, 'bold 28px sans-serif'); line(`Total de cable exterior: ${fmt(ch.total, 1)} m`, 'bold 28px sans-serif', '#111', 56);
+  const el = { ...ELEC_DEFAULT, ...(S.settings.elec || {}) }; line(`Cálculo eléctrico usa hoy: CC ${el.lenDC} m, CA ${el.lenAC} m`, '25px sans-serif', ch.segs.length && (Math.abs(el.lenDC - ch.dc) > 1 || Math.abs(el.lenAC - ch.ac) > 1) ? '#b03a2e' : '#555', 44);
+  line('Leyenda', 'bold 30px sans-serif', '#111', 44); [['#e74c3c', 'Cable CC (placas → inversor)'], ['#111', 'Cable CA (inversor → red)']].forEach(([c, t]) => { ctx.fillStyle = c; ctx.fillRect(rx, y - 18, 60, 8); ctx.fillStyle = '#111'; ctx.font = '26px sans-serif'; ctx.fillText(t, rx + 76, y); y += 40; });
+  y += 10; ctx.fillStyle = '#b03a2e'; ctx.font = '24px sans-serif'; ['Distancias medidas en línea recta sobre la ortofoto entre', 'los puntos marcados. Ajusta con puntos intermedios para', 'seguir el recorrido real (zanja, canal, fachada).', 'Medidas orientativas; confirmar en obra.'].forEach(t => { ctx.fillText(t, rx, y); y += 34; });
+  return cv;
 }

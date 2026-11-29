@@ -37,3 +37,5 @@ progress{width:100%}
 aside{overflow-x:hidden;-webkit-overflow-scrolling:touch}aside input,aside select,aside textarea{max-width:100%}
 input,select,textarea{-webkit-user-select:text;user-select:text}
 @media(max-width:900px){input,select,textarea{font-size:16px!important}header{flex-wrap:wrap}#clientlbl{display:none}main{grid-template-rows:55vh 1fr}}
+.bosm{width:26px;height:26px;border-radius:50%;background:#1e8449;color:#fff;font:bold 14px/26px system-ui;text-align:center;border:2px solid #fff;box-shadow:0 1px 4px #0006}
+.dlab{background:#fffe;border:1px solid #333;font-weight:bold;padding:1px 4px}

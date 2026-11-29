@@ -18,7 +18,7 @@ const DEFAULT_CATALOG = [
 function newProject(name = 'Edificio 1', client = 'Cliente 1') {
   return {
     id: uid(), name, client, clientId: null, mode: 'map', origin: { lat: 40.4168, lon: -3.7038 }, northOffset: 0, photo: null, baseHeight: 6,
-    planes: [], obstacles: [], panels: [], neighbors: [], catalog: JSON.parse(JSON.stringify(DEFAULT_CATALOG)), panelIdx: 0,
+    planes: [], obstacles: [], panels: [], neighbors: [], address: '', bos: {}, catalog: JSON.parse(JSON.stringify(DEFAULT_CATALOG)), panelIdx: 0,
     settings: { ewGap: 0.3, setback: 0.5, obsMargin: 0.4, gapH: 0.02, gapV: 0.02, aisleEvery: 0, aisleW: 0.6, losses: 12, tempCoef: -0.35, noct: 45, albedo: 0.2, modsPerString: 16, defaultNeighborH: 7, bom: { inverterPerKw: 140, structure: 28, cablePerString: 60, protectionsPerKwp: 70 } },
     econ: { consumption: 20000, profile: 'oficina', buy: 0.16, sell: 0.06, pricePerWp: 0.95, priceBattery: 380, degradation: 0.5, inflation: 2, maintenance: 0.8, co2: 0.15, tariff: 'plana', p_punta: 0.22, p_llano: 0.15, p_valle: 0.10, subsidy: 0, irpfPct: 0, icioBonus: 0, discount: 3, excedentes: true },
     offers: [],
@@ -28,7 +28,7 @@ function newProject(name = 'Edificio 1', client = 'Cliente 1') {
 }
 let S = newProject();
 let step = 1, tool = null, sel = null, draft = [], undoSt = [], redoSt = [], prod = null, scen = null, climate = null, lastVideo = null, heat = false, V = null, v3dDirty = true, sunPrev = { month: 6, hour: 14, on: false };
-const PERSIST = ['name', 'client', 'clientId', 'mode', 'origin', 'northOffset', 'photo', 'baseHeight', 'planes', 'obstacles', 'panels', 'neighbors', 'catalog', 'panelIdx', 'settings', 'econ', 'scen', 'brand', 'offers'];
+const PERSIST = ['name', 'client', 'clientId', 'mode', 'origin', 'northOffset', 'photo', 'baseHeight', 'planes', 'obstacles', 'panels', 'neighbors', 'catalog', 'panelIdx', 'settings', 'econ', 'scen', 'brand', 'offers', 'address', 'bos'];
 const snap = () => JSON.stringify(Object.fromEntries(PERSIST.map(k => [k, S[k]])));
 function hydrate(j) { const o = typeof j === 'string' ? JSON.parse(j) : j, d = newProject(); const t = { ...d, ...o }; t.econ = { ...d.econ, ...o.econ }; t.settings = { ...d.settings, ...o.settings, bom: { ...d.settings.bom, ...(o.settings?.bom || {}) } }; t.offers = o.offers || []; return t; }
 function applySnap(j) { const o = JSON.parse(j), d = newProject(); Object.assign(S, o); S.econ = { ...d.econ, ...o.econ }; S.settings = { ...d.settings, ...o.settings, bom: { ...d.settings.bom, ...(o.settings?.bom || {}) } }; S.offers = o.offers || []; }
@@ -93,7 +93,7 @@ function buildMap(center) {
 }
 function hint(t) { $('#maphint').textContent = t || ''; }
 function setTool(t) { tool = tool === t ? null : t; draft = []; if (tool === 'calib') S._cal = []; hint(HINTS[tool] || ''); redraw(); renderTools(); if (map) map.getContainer().style.cursor = tool ? 'crosshair' : ''; }
-const HINTS = { plane: 'Clic en cada esquina del faldón · doble clic o Enter para cerrar · Esc cancela', obstacle: 'Clic en las esquinas del obstáculo · doble clic para cerrar', calib: 'Clic en dos puntos de una medida conocida', panel: 'Clic dentro de una cubierta para añadir una placa', osm: 'Clic sobre un edificio para importar su contorno (OpenStreetMap)' };
+const HINTS = { 'bos-inv': 'Clic donde irá el inversor', 'bos-cuadro': 'Clic donde está el cuadro general', 'bos-contador': 'Clic donde está el contador', 'bos-conex': 'Clic en el punto de conexión a la red', 'bos-via': 'Clic para añadir un punto intermedio del cable (entre cubierta e inversor)', plane: 'Clic en cada esquina del faldón · doble clic o Enter para cerrar · Esc cancela', obstacle: 'Clic en las esquinas del obstáculo · doble clic para cerrar', calib: 'Clic en dos puntos de una medida conocida', panel: 'Clic dentro de una cubierta para añadir una placa', osm: 'Clic sobre un edificio para importar su contorno (OpenStreetMap)' };
 function planeAt(p) { return S.planes.find(pl => G.pointInPoly(p, pl.pts)); }
 function onMapClick(e) {
   const p = pt(e.latlng);
@@ -107,6 +107,7 @@ function onMapClick(e) {
     mutate(() => { const orient = S._orient || 'V'; S.panels.push({ id: uid(), plane: pl.id, cx: p.x, cy: p.y, orient, model: S.panelIdx, manual: true }); }, { quiet: true }); renderSide(); return;
   }
   if (tool === 'osm') { importOsmAt(p); return; }
+  if (tool?.startsWith('bos-')) { const k = tool.slice(4); mutate(() => { S.bos = S.bos || {}; if (k === 'via') (S.bos.via ||= []).push(p); else S.bos[k] = p; }, { quiet: true }); return; }
 }
 function onMapMove(e) {
   cursorLL = e.latlng;
@@ -150,6 +151,12 @@ function rotSel() { mutate(() => { const p = S.panels.find(x => x.id === sel.id)
 
 function redrawPanelsOnly() { drawPanels(); }
 let panelLayer = null;
+let bosLayer = null, extCv = null;
+function drawBos() {
+  if (bosLayer) grp.removeLayer(bosLayer); bosLayer = L_.layerGroup().addTo(grp); if (step > 5) return;
+  const ch = R.bosChain(S); ch.segs.forEach(s => L_.polyline([ll(s.a), ll(s.b)], { color: s.kind === 'CC' ? '#e74c3c' : '#111', weight: 4, dashArray: s.kind === 'CC' ? null : '8 6' }).bindTooltip(`${s.a.label} → ${s.b.label}: ${fmt(s.len, 1)} m (${s.kind})`, { permanent: true, direction: 'center', className: 'dlab' }).addTo(bosLayer));
+  ch.pts.filter(p => p.key !== 'roof').forEach(p => L_.marker(ll(p), { icon: L_.divIcon({ className: '', html: `<div class="bosm">${{ via: '·', inv: 'I', cuadro: 'Q', contador: 'C', conex: 'R' }[p.key]}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) }).bindTooltip(p.label).addTo(bosLayer));
+}
 function drawPanels() {
   if (panelLayer) grp.removeLayer(panelLayer); panelLayer = L_.layerGroup().addTo(grp);
   S.panels.forEach(p => {
@@ -162,6 +169,7 @@ function drawPanels() {
     });
     if (p.shade != null && (heat || step === 5)) poly.bindTooltip(`Pérdida por sombra ${fmt(p.shade * 100, 1)} %`);
   });
+  drawBos();
 }
 function redraw(cur) {
   if (!map) return; grp.clearLayers(); handles.clearLayers(); panelLayer = null;
@@ -207,6 +215,10 @@ function drawShadowPreview() {
     c.poly.forEach((p, i) => { const q = c.poly[(i + 1) % c.poly.length]; L_.polygon([p, q, { x: q.x + sh.x, y: q.y + sh.y }, { x: p.x + sh.x, y: p.y + sh.y }].map(ll), { stroke: false, fillColor: '#000', fillOpacity: 0.35, interactive: false }).addTo(shadowGrp); });
     L_.polygon(c.poly.map(p => ll({ x: p.x + sh.x, y: p.y + sh.y })), { stroke: false, fillColor: '#000', fillOpacity: 0.35, interactive: false }).addTo(shadowGrp);
   });
+}
+async function revAddr(lat, lon) {
+  try { const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=es&lat=${lat}&lon=${lon}`); const j = await r.json(); S.address = j.display_name || ''; } catch { S.address = ''; }
+  scheduleSave();
 }
 async function geocode(q) {
   const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&q=' + encodeURIComponent(q)); return r.json();
@@ -265,6 +277,7 @@ function renderTools() {
   if (step === 2) h = b('plane', '✏️ Dibujar faldón') + b('osm', '🏢 Contorno OSM') + (S.mode === 'photo' ? b('calib', '📏 Calibrar escala') : '');
   if (step === 3) h = b('obstacle', '✏️ Dibujar obstáculo');
   if (step === 4) h = b('panel', '➕ Añadir placa') + `<button class="b alt" data-act="delsel" ${sel ? '' : 'disabled'}>🗑 Borrar</button><button class="b alt" data-act="rotsel" ${sel?.type === 'panel' ? '' : 'disabled'}>⟳ Girar V/H</button>`;
+  if ((step === 4 || step === 5) && S.mode === 'map') h += '<span class="note" style="align-self:center">Instalación exterior:</span>' + b('bos-inv', '⚡ Inversor') + b('bos-cuadro', '🔌 Cuadro') + b('bos-contador', '📟 Contador') + b('bos-conex', '🏭 Conexión red') + b('bos-via', '↪ Punto intermedio') + '<button class="b alt" data-act="bosclear">Borrar recorrido</button>';
   if (step <= 5 && S.mode === 'map') h += `<button class="b alt" data-act="gps">📍 Mi ubicación</button>`;
   $('#maptools').innerHTML = h;
 }
@@ -453,7 +466,7 @@ function summaryText() {
 }
 function visitSheet() {
   const items = ['Acceso a cubierta seguro (escalera, línea de vida, permiso del propietario)', 'Tipo de cubierta y material (teja, chapa, panel sándwich, plana)', 'Estado de la cubierta y fugas', 'Pendiente medida (móvil o plantilla) ____ °', 'Orientación medida con brújula ____ °', 'Medidas de cada faldón (largo × ancho) ____', 'Altura de alero y cumbrera ____ m', 'Obstáculos: chimeneas, claraboyas, antenas, equipos de climatización', 'Sombras de edificios o árboles (hora y época)', 'Separación a bordes/petos y pasillos de mantenimiento', 'Tipo de fijación posible (gancho, tornillo a correa, lastre)', 'Cuadro eléctrico: potencia contratada ____ kW, fases, ubicación', 'Distancia cubierta ↔ inversor ↔ cuadro ____ m', 'Espacio para inversor / baterías y ventilación', 'Contador y distribuidora; última factura (consumo mensual)', 'Tarifa y precios de la factura (punta / llano / valle)', 'Fotos: cubierta, cuadro, contador, accesos, obstáculos', 'Normativa local: ICIO / IBI, licencia, comunidad de vecinos'];
-  const h = `<!doctype html><meta charset="utf-8"><title>Hoja de visita</title><style>body{font:14px system-ui;margin:24px;max-width:780px}h1{font-size:20px}li{margin:7px 0}.l{border-bottom:1px solid #999;display:inline-block;width:260px}</style><h1>Hoja de visita técnica · ${esc(S.name)}</h1><p>Cliente: ${esc(S.client)} · Ubicación: ${S.origin.lat.toFixed(5)}, ${S.origin.lon.toFixed(5)} · Fecha: <span class="l"></span></p><ul style="list-style:none;padding:0">${items.map(i => `<li>☐ ${esc(i)}</li>`).join('')}</ul><p>Notas:</p><div style="height:160px;border:1px solid #999"></div>`;
+  const h = `<!doctype html><meta charset="utf-8"><title>Hoja de visita</title><style>body{font:14px system-ui;margin:24px;max-width:780px}h1{font-size:20px}li{margin:7px 0}.l{border-bottom:1px solid #999;display:inline-block;width:260px}</style><h1>Hoja de visita técnica · ${esc(S.name)}</h1><p>Cliente: ${esc(S.client)} · ${S.address ? 'Dirección: ' + esc(S.address) + ' · ' : ''}Ubicación: ${S.origin.lat.toFixed(5)}, ${S.origin.lon.toFixed(5)} · Fecha: <span class="l"></span></p><ul style="list-style:none;padding:0">${items.map(i => `<li>☐ ${esc(i)}</li>`).join('')}</ul><p>Notas:</p><div style="height:160px;border:1px solid #999"></div>`;
   download(new Blob([h], { type: 'text/html' }), S.name + '-hoja-visita.html');
 }
 // ----- Plano -----
@@ -463,6 +476,7 @@ function planoSide() {
   <div class="row"><label><input type="checkbox" id="pimg" checked> Incluir ortofoto de fondo</label><label><input type="checkbox" id="pheat"> Mapa de calor de sombras</label></div>
   <div class="row"><label>Placas por string <input type="number" data-sk="modsPerString" value="${S.settings.modsPerString}" min="1" max="30"></label></div>
   <div class="row"><button class="b alt" data-act="dlpng">Descargar PNG</button><button class="b alt" data-act="dlpdf">Descargar PDF</button><button class="b alt" data-act="dlcsv">Lista de materiales CSV</button></div>
+  <div class="row"><button class="b alt" data-act="dlext">Plano exterior (PNG)</button><button class="b alt" data-act="dlunif">Esquema unifilar (SVG)</button><button class="b alt" data-act="applyd">Usar distancias del recorrido en el cálculo</button></div><div class="note">El recorrido exterior se marca en el mapa (pasos 4-5: Inversor, Cuadro, Contador, Conexión red).</div>
   <h3>Diseño eléctrico (datos del inversor)</h3>${elecInputs()}
   <h3>Precios de materiales (editables)</h3>
   <div class="row"><label>Inversor <input type="number" data-bk="inverterPerKw" value="${S.settings.bom.inverterPerKw}" style="width:70px"> €/kW</label><label>Estructura <input type="number" data-bk="structure" value="${S.settings.bom.structure}" style="width:70px"> €/placa</label></div>
@@ -474,6 +488,7 @@ async function doPlano() {
   $('#view').innerHTML = '<div class="panelbox">Generando plano…</div>';
   if (!prod && S.panels.length) { try { await ensureShade(); climate = climate || await PR.loadClimate(S.origin.lat, S.origin.lon).catch(() => PR.clearSkyClimate(S.origin.lat, S.origin.lon)); prod = PR.simulateProduction(S, climate); } catch (e) { } }
   planoCv = await R.drawPlano(S, prod, { noImage: $('#pimg') && !$('#pimg').checked, heat: $('#pheat')?.checked });
+  extCv = await R.drawExterior(S, prod).catch(() => null);
   renderView();
 }
 const EL_FIELDS = [['invKw', 'Inversor kW (0 = auto)', 1], ['ratio', 'Relación DC/AC objetivo', 0.05], ['vmax', 'Vdc máx inversor V', 10], ['mpptMin', 'MPPT mín V', 10], ['mpptMax', 'MPPT máx V', 10], ['nMppt', 'Entradas MPPT', 1], ['impptMax', 'Isc máx por MPPT A', 1], ['tmin', 'Tª mínima °C', 1], ['tcell', 'Tª célula caliente °C', 1], ['lenDC', 'Cable CC m (ida)', 1], ['secDC', 'Sección CC mm²', 1], ['lenAC', 'Cable CA m', 1], ['secAC', 'Sección CA mm²', 1], ['vac', 'Tensión CA V', 10], ['phases', 'Fases (1 o 3)', 2]];
@@ -481,10 +496,15 @@ function elecInputs() {
   const el = { ...DS.ELEC_DEFAULT, ...(S.settings.elec || {}) };
   return `<div class="grid2">${EL_FIELDS.map(([k, l, st]) => `<label>${l} <input type="number" data-el="${k}" value="${el[k]}" step="${st}" style="width:70px"></label>`).join('')}</div><div class="note">Valores de ejemplo: copia los de la ficha de tu inversor. Es una comprobación de diseño, no sustituye a la memoria técnica firmada.</div>`;
 }
+function unifilar() {
+  if (!S.panels.length) return null;
+  const kwp = S.panels.reduce((q, p) => q + (S.catalog[p.model ?? S.panelIdx]?.wp || 0), 0) / 1000;
+  return DS.unifilarSVG(S, DS.design(S, S.catalog[S.panelIdx], kwp), kwp);
+}
 function designHTML() {
   if (!S.panels.length) return '';
   const kwp = S.panels.reduce((q, p) => q + (S.catalog[p.model ?? S.panelIdx]?.wp || 0), 0) / 1000, r = DS.design(S, S.catalog[S.panelIdx], kwp);
-  return `<table><tr><th>Dato</th><th>Valor</th></tr>
+  return `<div class="panelbox" style="overflow:auto"><h3>Esquema unifilar</h3>${unifilar()}<div class="row"><button class="b alt" data-act="dlunif">Descargar esquema unifilar (SVG)</button></div></div><div class="panelbox"><h3>Lista de comprobación normativa (España, orientativa)</h3><ul class="note" style="line-height:1.5"><li>Autoconsumo: RD 244/2019. Hasta 100 kW hay trámite simplificado y compensación de excedentes si se cumplen sus condiciones; confirmar con la distribuidora.</li><li>Instalación de baja tensión: REBT (RD 842/2002), ITC-BT-40 generadores y ITC-BT-18 puesta a tierra. Boletín/certificado de instalador autorizado.</li><li>Protecciones: seccionador CC, DPS en CC y CA, magnetotérmico y diferencial en CA, puesta a tierra de estructura y marcos.</li><li>Estructura y cubierta: comprobar carga de viento y nieve (CTE DB-SE-AE) y la capacidad de la cubierta con un técnico.</li><li>Licencia/ICIO, IBI y comunidad de vecinos según el ayuntamiento (el municipio decide bonificaciones y trámites).</li><li>Este programa calcula y dibuja con datos reales y de ejemplo marcados. No sustituye la memoria técnica firmada.</li></ul></div><table><tr><th>Dato</th><th>Valor</th></tr>
   <tr><td>Potencia pico</td><td>${fmt(kwp, 2)} kWp (${r.nMod} placas)</td></tr>
   <tr><td>Inversor${r.inv.auto ? ' (sugerido)' : ''}</td><td>${r.inv.n} × ${fmt(r.inv.kw, 1)} kW · relación DC/AC ${fmt(r.inv.ratio, 2)}</td></tr>
   <tr><td>Placas por string permitidas</td><td>de ${r.sr.nMin} a ${r.sr.nMax} (Voc en frío ${fmt(r.sr.vocCold, 1)} V/placa, Vmp en caliente ${fmt(r.sr.vmpHot, 1)} V/placa)</td></tr>
@@ -499,7 +519,7 @@ function designHTML() {
 function planoView() {
   if (!planoCv) return '<div class="panelbox">Pulsa «Generar / actualizar plano».</div>';
   const bom = R.bomOf(S), tot = bom.reduce((a, r) => a + r.qty * r.price, 0);
-  return `<div class="panelbox"><img src="${planoCv.toDataURL('image/jpeg', 0.85)}" style="width:100%"></div><div class="panelbox"><h3>Lista de materiales</h3><table><tr><th>Concepto</th><th>Cant.</th><th>Precio €</th><th>Importe €</th></tr>${bom.map(r => `<tr><td>${esc(r.item)}</td><td>${r.qty}</td><td>${fmt(r.price, 0)}</td><td>${fmt(r.qty * r.price, 0)}</td></tr>`).join('')}<tr><th colspan="3">Total materiales</th><th>${fmt(tot, 0)} €</th></tr></table></div><div class="panelbox"><h3>Diseño eléctrico</h3>${designHTML()}</div>`;
+  return `<div class="panelbox"><h3>Plano de cubierta (strings y cableado)</h3><img src="${planoCv.toDataURL('image/jpeg', 0.85)}" style="width:100%"></div>${extCv ? `<div class="panelbox"><h3>Plano exterior: recorrido de cables</h3><img id="extimg" src="${extCv.toDataURL('image/jpeg', 0.85)}" style="width:100%"></div>` : ''}<div class="panelbox"><h3>Lista de materiales</h3><table><tr><th>Concepto</th><th>Cant.</th><th>Precio €</th><th>Importe €</th></tr>${bom.map(r => `<tr><td>${esc(r.item)}</td><td>${r.qty}</td><td>${fmt(r.price, 0)}</td><td>${fmt(r.qty * r.price, 0)}</td></tr>`).join('')}<tr><th colspan="3">Total materiales</th><th>${fmt(tot, 0)} €</th></tr></table></div><div class="panelbox"><h3>Diseño eléctrico</h3>${designHTML()}</div>`;
 }
 // ----- Presentación -----
 function presSide() {
@@ -594,7 +614,7 @@ async function zipAll() {
   if (S.panels.length) { await ensureShade(); climate = climate || await PR.loadClimate(S.origin.lat, S.origin.lon).catch(() => PR.clearSkyClimate(S.origin.lat, S.origin.lon)); prod = PR.simulateProduction(S, climate); scen = S.scen.map(sc => PR.runScenario(S, prod, sc)); }
   planoCv = await R.drawPlano(S, prod);
   const pngB = await new Promise(r => planoCv.toBlob(r, 'image/png')); z.file('plano.png', pngB); z.file('plano.pdf', makePdf().output('arraybuffer'));
-  z.file('materiales.csv', bomCsv());
+  z.file('materiales.csv', bomCsv()); { const u = unifilar(); if (u) z.file('esquema-unifilar.svg', u); if (S.bos?.inv) z.file('plano-exterior.png', await new Promise(r => R.drawExterior(S, prod).then(c => c.toBlob(r, 'image/png')))); }
   if (prod) z.file('produccion_mensual.csv', 'mes;kWh\n' + prod.monthly.map((v, i) => `${R.MONTHS[i]};${v.toFixed(0)}`).join('\n'));
   const imgs = { plano: planoCv.toDataURL('image/jpeg', 0.88), overview: await overviewImg() }; if (prod) { imgs.monthly = R.chartMonthly(prod, S.brand.color).toDataURL(); imgs.payback = R.chartPayback(scen).toDataURL(); imgs.day = dayChart().toDataURL(); imgs.offersHTML = offersHTML(); imgs.sensHTML = sensHTML(); imgs.designHTML = designHTML(); } imgs.v3d = await snap3D();
   z.file('informe.html', R.buildReportHTML(S, prod, scen, imgs)); z.file('visor3d.html', await viewerHTML());
@@ -674,14 +694,15 @@ const ACT = {
   tool: (a) => setTool(a.dataset.t),
   mode: (a) => { if (S.mode === a.dataset.m) return; mutate(() => { S.mode = a.dataset.m; if (S.mode === 'photo') { S.origin = { lat: S.origin.lat, lon: S.origin.lon }; } }); buildMap(); },
   geo: async () => { const q = $('#addr').value.trim(); if (!q) return; $('#geores').innerHTML = 'Buscando…'; try { const r = await geocode(q); $('#geores').innerHTML = r.length ? r.map((x, i) => `<div class="card" data-act="gopl" data-lat="${x.lat}" data-lon="${x.lon}" style="cursor:pointer">${esc(x.display_name)}</div>`).join('') : '<div class="note">Sin resultados</div>'; } catch (e) { $('#geores').innerHTML = '<div class="warn">No se pudo buscar: ' + esc(e.message) + '</div>'; } },
-  gopl: (a) => { const lat = +a.dataset.lat, lon = +a.dataset.lon; if (!S.planes.length) mutate(() => S.origin = { lat, lon }, { quiet: true }); else status('Mapa movido. Este proyecto ya tiene faldones: para trabajar en esta dirección crea un edificio nuevo (paso 10) o pulsa «Fijar origen en el centro del mapa» si quieres cambiar el origen.'); map.setView([lat, lon], 19); redraw(); },
-  setorigin: () => { const c = map.getCenter(); if (S.planes.length && !confirm('Hay cubiertas dibujadas; cambiar el origen las moverá. ¿Continuar?')) return; mutate(() => { const old = S.origin; S.origin = { lat: c.lat, lon: c.lng }; S.planes.forEach(pl => pl.pts = pl.pts.map(p => ({ x: p.x + (old.lon - S.origin.lon) * 111320 * Math.cos(S.origin.lat * D2R), y: p.y + (old.lat - S.origin.lat) * 111320 }))); }); buildMap([c.lat, c.lng]); },
+  gopl: (a) => { const lat = +a.dataset.lat, lon = +a.dataset.lon; const adr = a.textContent.trim(); if (!S.planes.length) mutate(() => { S.origin = { lat, lon }; S.address = adr; }, { quiet: true }); else status('Mapa movido. Este proyecto ya tiene faldones: para trabajar en esta dirección crea un edificio nuevo (paso 10) o pulsa «Fijar origen en el centro del mapa» si quieres cambiar el origen.'); map.setView([lat, lon], 19); redraw(); },
+  setorigin: () => { const c = map.getCenter(); if (S.planes.length && !confirm('Hay cubiertas dibujadas; cambiar el origen las moverá. ¿Continuar?')) return; mutate(() => { const old = S.origin; S.origin = { lat: c.lat, lon: c.lng }; S.planes.forEach(pl => pl.pts = pl.pts.map(p => ({ x: p.x + (old.lon - S.origin.lon) * 111320 * Math.cos(S.origin.lat * D2R), y: p.y + (old.lat - S.origin.lat) * 111320 }))); }); buildMap([c.lat, c.lng]); revAddr(c.lat, c.lng); },
   demo: async () => {
     status('Cargando Santana…'); const c = { lat: 38.1069, lng: -3.6205 };
     try {
       const els = await overpass(c.lat, c.lng, 200);
+      await saveNow(); { const cl = S.client, cid = S.clientId; S = newProject('Parque Empresarial Santana (Linares)', cl); S.clientId = cid; undoSt = []; redoSt = []; sel = null; prod = null; scen = null; }
       mutate(() => {
-        S.mode = 'map'; S.origin = { lat: c.lat, lon: c.lng }; S.name = 'Parque Empresarial Santana (Linares)'; S.client = 'Ejemplo'; S.planes = []; S.panels = []; S.obstacles = []; S.neighbors = []; S.baseHeight = 7;
+        S.address = 'Parque Empresarial Santana, Linares (Jaén)'; S.mode = 'map'; S.origin = { lat: c.lat, lon: c.lng }; S.name = 'Parque Empresarial Santana (Linares)'; S.planes = []; S.panels = []; S.obstacles = []; S.neighbors = []; S.baseHeight = 7;
         els.filter(e => ['industrial', 'warehouse', 'yes'].includes(e.tags?.building)).map(e => ({ e, pts: osmToLocal(e) })).filter(o => G.polyArea(o.pts) > 500).slice(0, 6).forEach(({ e, pts }, i) => { const pl = { id: uid(), name: 'Nave ' + (i + 1), pts, tilt: 10, az: 180, flat: false, eave: 7, panelTilt: 15, mountAz: 180, tiltSource: 'estimado', osm: e.id }; pl.az = G.suggestAzimuth(S, pl); applyOsmTags(pl, e.tags); S.planes.push(pl); });
       }); buildMap(); setStep(2); map.setView([c.lat, c.lng], 18); status(`${S.planes.length} naves importadas de OSM. Ajusta inclinación y acimut.`);
     } catch (e) { status('OSM no responde: ' + e.message); }
@@ -703,6 +724,10 @@ const ACT = {
   calc: doCalc, plano: doPlano,
   dlpng: async () => { if (!planoCv) await doPlano(); planoCv.toBlob(b => download(b, S.name + '-plano.png')); },
   dlpdf: async () => { if (!planoCv) await doPlano(); makePdf().save(S.name + '-plano.pdf'); },
+  bosclear: () => { if (!Object.keys(S.bos || {}).length) return; mutate(() => { S.bos = {}; }); },
+  applyd: () => { const ch = R.bosChain(S); if (!ch.segs.length) return status('Marca el inversor y el resto de puntos en el mapa (pasos 4-5)'); mutate(() => { S.settings.elec = { ...(S.settings.elec || {}), lenDC: Math.max(1, Math.round(ch.dc)), ...(ch.ac > 0 ? { lenAC: Math.max(1, Math.round(ch.ac)) } : {}) }; }, { quiet: true }); status(`Distancias aplicadas al cálculo: CC ${Math.round(ch.dc)} m, CA ${Math.round(ch.ac)} m`); doPlano(); },
+  dlext: async () => { const cv = await R.drawExterior(S, prod); cv.toBlob(b => download(b, S.name + '-plano-exterior.png')); },
+  dlunif: () => { const s = unifilar(); if (!s) return status('Coloca placas primero'); download(new Blob([s], { type: 'image/svg+xml' }), S.name + '-unifilar.svg'); },
   dlcsv: () => download(new Blob(['\ufeff' + bomCsv()], { type: 'text/csv' }), S.name + '-materiales.csv'),
   picklogo: () => $('#filelogo').click(), nologo: () => mutate(() => S.brand.logo = ''),
   report: doReport, present: () => { const f = $('#repframe'); (f || $('#view')).requestFullscreen?.(); }, dlreport: () => download(new Blob([repHTML], { type: 'text/html' }), S.name + '-informe.html'),
