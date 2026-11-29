@@ -129,6 +129,7 @@ function finishDraft() {
   tool = null; hint(''); renderTools();
 }
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'addr') { e.preventDefault(); ACT.geo(); return; }
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (e.key === 'Enter' && draft.length) finishDraft();
   if (e.key === 'Escape') { draft = []; tool = null; hint(''); redraw(); renderTools(); }
@@ -290,7 +291,7 @@ function renderSide() {
   if (step === 1) {
     h = `<h3>1 · Ubicación e imagen</h3>
     <div class="row"><button class="b ${S.mode === 'map' ? '' : 'alt'}" data-act="mode" data-m="map">🛰 Ortofoto (mapa)</button><button class="b ${S.mode === 'photo' ? '' : 'alt'}" data-act="mode" data-m="photo">🖼 Foto / captura</button></div>`;
-    if (S.mode === 'map') h += `<div class="row"><input id="addr" placeholder="Dirección, p. ej. Calle Mayor 1, Linares" class="grow"><button class="b" data-act="geo">Buscar</button></div><div id="geores"></div>
+    if (S.mode === 'map') h += `<div class="row"><input id="addr" placeholder="Dirección, p. ej. Calle Mayor 1, Linares" class="grow" type="search" enterkeyhint="search" autocomplete="street-address" autocapitalize="words" autocorrect="off"><button class="b" data-act="geo">Buscar</button></div><div id="geores"></div>
       <div class="note">Origen del proyecto: ${S.origin.lat.toFixed(5)}, ${S.origin.lon.toFixed(5)}. Ortofoto Esri (zoom hasta 19 con datos reales) o PNOA del IGN (capa en el selector del mapa). Google Earth no permite medir ni exportar por programa: haz una captura y súbela con «Foto / captura».</div>
       <div class="row"><button class="b alt" data-act="setorigin">Fijar origen en el centro del mapa</button></div>
       <h3>Caso real de prueba</h3><button class="b alt" data-act="demo">📍 Cargar parque de naves de Santana (Linares)</button><div class="note">Importa los contornos reales de OSM de las naves cercanas como cubiertas de ejemplo.</div>`;
@@ -673,7 +674,7 @@ const ACT = {
   tool: (a) => setTool(a.dataset.t),
   mode: (a) => { if (S.mode === a.dataset.m) return; mutate(() => { S.mode = a.dataset.m; if (S.mode === 'photo') { S.origin = { lat: S.origin.lat, lon: S.origin.lon }; } }); buildMap(); },
   geo: async () => { const q = $('#addr').value.trim(); if (!q) return; $('#geores').innerHTML = 'Buscando…'; try { const r = await geocode(q); $('#geores').innerHTML = r.length ? r.map((x, i) => `<div class="card" data-act="gopl" data-lat="${x.lat}" data-lon="${x.lon}" style="cursor:pointer">${esc(x.display_name)}</div>`).join('') : '<div class="note">Sin resultados</div>'; } catch (e) { $('#geores').innerHTML = '<div class="warn">No se pudo buscar: ' + esc(e.message) + '</div>'; } },
-  gopl: (a) => { const lat = +a.dataset.lat, lon = +a.dataset.lon; if (!S.planes.length) mutate(() => S.origin = { lat, lon }, { quiet: true }); map.setView([lat, lon], 19); redraw(); },
+  gopl: (a) => { const lat = +a.dataset.lat, lon = +a.dataset.lon; if (!S.planes.length) mutate(() => S.origin = { lat, lon }, { quiet: true }); else status('Mapa movido. Este proyecto ya tiene faldones: para trabajar en esta dirección crea un edificio nuevo (paso 10) o pulsa «Fijar origen en el centro del mapa» si quieres cambiar el origen.'); map.setView([lat, lon], 19); redraw(); },
   setorigin: () => { const c = map.getCenter(); if (S.planes.length && !confirm('Hay cubiertas dibujadas; cambiar el origen las moverá. ¿Continuar?')) return; mutate(() => { const old = S.origin; S.origin = { lat: c.lat, lon: c.lng }; S.planes.forEach(pl => pl.pts = pl.pts.map(p => ({ x: p.x + (old.lon - S.origin.lon) * 111320 * Math.cos(S.origin.lat * D2R), y: p.y + (old.lat - S.origin.lat) * 111320 }))); }); buildMap([c.lat, c.lng]); },
   demo: async () => {
     status('Cargando Santana…'); const c = { lat: 38.1069, lng: -3.6205 };
