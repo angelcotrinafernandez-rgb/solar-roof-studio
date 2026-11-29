@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#0b5ed7"><title>Solar Roof Studio</title>
+<link rel="stylesheet" href="lib/leaflet.css"><link rel="stylesheet" href="style.css">
+</head><body>
+<header>
+  <div class="brand">☀ Solar Roof Studio</div>
+  <input id="pname" title="Nombre del edificio / proyecto">
+  <span id="clientlbl"></span>
+  <span class="sp"></span>
+  <button id="undo" title="Deshacer (Ctrl+Z)">↶</button><button id="redo" title="Rehacer (Ctrl+Y)">↷</button>
+  <span id="status"></span>
+</header>
+<nav id="steps"></nav>
+<main>
+  <aside id="side"></aside>
+  <section id="stage">
+    <div id="mapbox"><div id="map"></div><div id="maptools"></div><div id="maphint"></div></div>
+    <div id="view" class="hidden"></div>
+  </section>
+</main>
+<input type="file" id="filephoto" accept="image/*" class="hidden">
+<input type="file" id="filecam" accept="image/*" capture="environment" class="hidden">
+<input type="file" id="filelogo" accept="image/*" class="hidden">
+<input type="file" id="fileimport" accept=".json,application/json" class="hidden">
+<script src="lib/leaflet.js"></script><script src="lib/jspdf.umd.min.js"></script><script src="lib/jszip.min.js"></script>
+<script type="module" src="app.js"></script>
+</body></html>
