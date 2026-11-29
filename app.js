@@ -94,6 +94,10 @@ function buildMap(center) {
 function hint(t) { $('#maphint').textContent = t || ''; }
 function setTool(t) { tool = tool === t ? null : t; draft = []; if (tool === 'calib') S._cal = []; hint(HINTS[tool] || ''); redraw(); renderTools(); if (map) map.getContainer().style.cursor = tool ? 'crosshair' : ''; }
 const HINTS = { 'bos-inv': 'Clic donde irá el inversor', 'bos-cuadro': 'Clic donde está el cuadro general', 'bos-contador': 'Clic donde está el contador', 'bos-conex': 'Clic en el punto de conexión a la red', 'bos-via': 'Clic para añadir un punto intermedio del cable (entre cubierta e inversor)', plane: 'Clic en cada esquina del faldón · doble clic o Enter para cerrar · Esc cancela', obstacle: 'Clic en las esquinas del obstáculo · doble clic para cerrar', calib: 'Clic en dos puntos de una medida conocida', panel: 'Clic dentro de una cubierta para añadir una placa', osm: 'Clic sobre un edificio para importar su contorno (OpenStreetMap)' };
+function relayout(pl) { // coloca placas automáticamente en el faldón (no toca las colocadas a mano)
+  if (!pl || S.panels.some(p => p.plane === pl.id && p.manual)) return;
+  S.panels = S.panels.filter(p => p.plane !== pl.id); S.panels.push(...G.layoutPlane(S, pl));
+}
 function planeAt(p) { return S.planes.find(pl => G.pointInPoly(p, pl.pts)); }
 function onMapClick(e) {
   const p = pt(e.latlng);
@@ -124,7 +128,7 @@ function finishDraft() {
   mutate(() => {
     if (tool === 'plane') {
       const pl = { id: uid(), name: 'Faldón ' + (S.planes.length + 1), pts, tilt: 20, az: 180, flat: false, eave: S.baseHeight, panelTilt: 15, mountAz: 180, tiltSource: 'estimado' };
-      pl.az = G.suggestAzimuth(S, pl); S.planes.push(pl); sel = { type: 'plane', id: pl.id };
+      pl.az = G.suggestAzimuth(S, pl); S.planes.push(pl); sel = { type: 'plane', id: pl.id }; relayout(pl);
     } else { S.obstacles.push({ id: uid(), name: 'Obstáculo ' + (S.obstacles.length + 1), pts, h: 1.0, kind: 'chimenea' }); sel = { type: 'obstacle', id: S.obstacles[S.obstacles.length - 1].id }; }
   });
   tool = null; hint(''); renderTools();
@@ -244,7 +248,7 @@ async function importOsmAt(p) {
     const c = ll(p); if (!osmCache || osmCache.at < Date.now() - 600000) osmCache = { at: Date.now(), els: await overpass(c.lat, c.lng, 250) };
     const el = osmCache.els.find(e => G.pointInPoly(p, osmToLocal(e)));
     if (!el) { hint('No hay edificio de OSM en ese punto'); return; }
-    const pts = osmToLocal(el); mutate(() => { const pl = { id: uid(), name: 'Faldón ' + (S.planes.length + 1), pts, tilt: 15, az: 180, flat: false, eave: S.baseHeight, panelTilt: 15, mountAz: 180, tiltSource: 'estimado', osm: el.id }; pl.az = G.suggestAzimuth(S, pl); applyOsmTags(pl, el.tags); S.planes.push(pl); sel = { type: 'plane', id: pl.id }; });
+    const pts = osmToLocal(el); mutate(() => { const pl = { id: uid(), name: 'Faldón ' + (S.planes.length + 1), pts, tilt: 15, az: 180, flat: false, eave: S.baseHeight, panelTilt: 15, mountAz: 180, tiltSource: 'estimado', osm: el.id }; pl.az = G.suggestAzimuth(S, pl); applyOsmTags(pl, el.tags); S.planes.push(pl); sel = { type: 'plane', id: pl.id }; relayout(pl); });
     hint('Contorno importado. Revisa inclinación y acimut.'); setTimeout(() => hint(HINTS[tool] || ''), 2500);
   } catch (e) { hint('OpenStreetMap no responde: ' + e.message); }
 }
@@ -307,7 +311,7 @@ function renderSide() {
     if (S.mode === 'map') h += `<div class="row"><input id="addr" placeholder="Dirección, p. ej. Calle Mayor 1, Linares" class="grow" type="search" enterkeyhint="search" autocomplete="street-address" autocapitalize="words" autocorrect="off"><button class="b" data-act="geo">Buscar</button></div><div id="geores"></div>
       <div class="note">Origen del proyecto: ${S.origin.lat.toFixed(5)}, ${S.origin.lon.toFixed(5)}. Ortofoto Esri (zoom hasta 19 con datos reales) o PNOA del IGN (capa en el selector del mapa). Google Earth no permite medir ni exportar por programa: haz una captura y súbela con «Foto / captura».</div>
       <div class="row"><button class="b alt" data-act="setorigin">Fijar origen en el centro del mapa</button></div>
-      <h3>Caso real de prueba</h3><button class="b alt" data-act="demo">📍 Cargar parque de naves de Santana (Linares)</button><div class="note">Importa los contornos reales de OSM de las naves cercanas como cubiertas de ejemplo.</div>`;
+`;
     else h += `<div class="row"><label class="b" data-act="pickphoto">Subir foto o captura</label><label class="b alt" data-act="pickcam">📷 Hacer foto</label></div>
       ${S.photo ? `<div class="ok">Foto cargada ${S.photo.w}×${S.photo.h}px · escala ${(S.photo.scale).toFixed(4)} m/px ${S.photo.calibrated ? '(calibrada ✓)' : '<b>(sin calibrar)</b>'}</div>
       <div class="row"><label>Norte en la foto: <input type="number" id="northoff" value="${S.northOffset}" min="-180" max="180"> ° (0 = arriba; positivo = el norte apunta a la derecha)</label></div>
@@ -758,7 +762,7 @@ const ACT = {
 document.addEventListener('click', (e) => { const a = e.target.closest('[data-act]'); if (!a) return; const f = ACT[a.dataset.act]; if (f) { if (a.tagName === 'A') e.preventDefault(); f(a, e); } });
 document.addEventListener('change', (e) => {
   const t = e.target, d = t.dataset;
-  if (d.pk) { const pl = S.planes.find(p => p.id === d.id); if (d.pk === 'mount') { mutate(() => { pl.mount = t.value; pl.panelTilt = t.value === 'ew' ? 10 : 15; }); return; } const v = t.type === 'checkbox' ? t.checked : (t.type === 'number' ? +t.value : t.value); mutate(() => { pl[d.pk] = v; if (d.pk === 'tilt') pl.tiltSource = 'manual'; if (d.pk === 'flat' || d.pk === 'tilt' || d.pk === 'az' || d.pk === 'panelTilt' || d.pk === 'mountAz') { } }); return; }
+  if (d.pk) { const pl = S.planes.find(p => p.id === d.id); if (d.pk === 'mount') { mutate(() => { pl.mount = t.value; pl.panelTilt = t.value === 'ew' ? 10 : 15; relayout(pl); }); return; } const v = t.type === 'checkbox' ? t.checked : (t.type === 'number' ? +t.value : t.value); mutate(() => { pl[d.pk] = v; if (d.pk === 'tilt') pl.tiltSource = 'manual'; if (d.pk === 'flat' || d.pk === 'tilt' || d.pk === 'az' || d.pk === 'panelTilt' || d.pk === 'mountAz') relayout(pl); }); return; }
   if (d.ok) { const o = S.obstacles.find(p => p.id === d.id); mutate(() => o[d.ok] = d.ok === 'h' ? +t.value : t.value); return; }
   if (d.sk) { mutate(() => S.settings[d.sk] = +t.value); return; }
   if (d.ek) { mutate(() => S.econ[d.ek] = t.type === 'checkbox' ? t.checked : (isNaN(+t.value) || t.tagName === 'SELECT' && ['profile', 'tariff'].includes(d.ek) ? t.value : +t.value)); return; }
