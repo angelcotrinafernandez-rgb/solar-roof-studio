@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Guía de Orientación por Voz</title>
+<style>
+:root{--bg:#000;--fg:#fff;--ac:#ffd400}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:20px/1.4 -apple-system,Segoe UI,Arial,sans-serif;padding:14px;padding-bottom:40px}
+h1{font-size:26px;margin:4px 0 6px}
+p.s{margin:0 0 12px;color:#ccc;font-size:16px}
+button{display:block;width:100%;min-height:76px;margin:10px 0;border:3px solid var(--ac);border-radius:16px;background:#111;color:var(--ac);font-size:23px;font-weight:700}
+button.main{background:var(--ac);color:#000;min-height:110px;font-size:28px}
+button.on{background:#0a0;color:#fff;border-color:#0f0}
+button:focus-visible{outline:4px solid #fff}
+#estado{border:2px solid #555;border-radius:12px;padding:12px;margin:12px 0;font-size:22px;min-height:120px}
+#estado b{color:var(--ac)}
+label{display:block;margin-top:10px;font-size:18px}
+input,select{width:100%;font-size:22px;padding:12px;border-radius:10px;border:2px solid #777;background:#111;color:#fff}
+.aviso{border:2px solid #f55;border-radius:12px;padding:10px;font-size:17px;color:#fbb;margin-top:16px}
+video{width:100%;border-radius:12px;display:none;margin-top:8px}
+#log{font-size:15px;color:#aaa;margin-top:8px}
+</style></head><body>
+<h1>Guía de Orientación</h1>
+<p class="s">Demostración gratuita. Te dice por voz en qué calle estás, hacia dónde miras y qué hay cerca. Complemento del bastón o del perro guía, nunca un sustituto.</p>
+
+<button class="main" id="bGuia" aria-pressed="false">Empezar guía</button>
+<button id="bDonde">¿Dónde estoy?</button>
+<button id="bCerca">¿Qué hay cerca?</button>
+<button id="bCam">Avisar de obstáculos con la cámara (experimental)</button>
+<button id="bAyuda">Enviar mi ubicación a un familiar</button>
+<div id="estado" role="status" aria-live="polite">Pulsa "Empezar guía".</div>
+<video id="vid" playsinline muted></video>
+
+<label for="tel">Teléfono del familiar (con prefijo, ej. 34600111222)</label>
+<input id="tel" inputmode="tel" placeholder="34600111222">
+<label for="vel">Velocidad de la voz</label>
+<select id="vel"><option value="0.85">Lenta</option><option value="1" selected>Normal</option><option value="1.25">Rápida</option></select>
+<label for="int">Avisar cada</label>
+<select id="int"><option value="10000">10 segundos</option><option value="20000" selected>20 segundos</option><option value="40000">40 segundos</option></select>
+
+<div class="aviso"><b>Importante:</b> el GPS falla entre edificios y tiene error de varios metros. Esta demo no detecta bordillos, escalones, coches ni agujeros de forma fiable. Los avisos de la cámara son orientativos. No la uses como única ayuda para caminar. Los datos de calles vienen de OpenStreetMap y pueden estar incompletos. Nada se guarda ni se envía a ningún servidor propio; la ubicación solo se envía a OpenStreetMap para saber el nombre de la calle.</div>
+<div id="log"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let pos=null,rumbo=null,watch=null,timer=null,ultimaCalle='',ultimaDir=0,guia=false,cam=false,modelo=null,camTimer=null;
+const tel=$('tel');tel.value=localStorage.getItem('tel')||'';tel.onchange=()=>localStorage.setItem('tel',tel.value.replace(/\D/g,''));
+
+function decir(t,mostrar=true){
+  if(mostrar)$('estado').innerHTML=t;
+  const txt=t.replace(/<[^>]+>/g,'');
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt);u.lang='es-ES';u.rate=parseFloat($('vel').value);
+    const v=speechSynthesis.getVoices().find(v=>v.lang&&v.lang.startsWith('es'));if(v)u.voice=v;speechSynthesis.speak(u);}catch(e){}
+}
+function vib(p){if(navigator.vibrate)navigator.vibrate(p)}
+function log(t){$('log').textContent=t}
+
+const pts=['norte','noreste','este','sureste','sur','suroeste','oeste','noroeste'];
+const nombreRumbo=g=>pts[Math.round(((g%360)+360)%360/45)%8];
+
+// brújula
+async function pedirBrujula(){
+  try{
+    if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function'){
+      const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted'){log('Brújula sin permiso.');return}
+    }
+    const h=e=>{
+      if(typeof e.webkitCompassHeading==='number')rumbo=e.webkitCompassHeading;
+      else if(e.absolute&&e.alpha!=null)rumbo=(360-e.alpha)%360;
+    };
+    addEventListener('deviceorientationabsolute',h,true);addEventListener('deviceorientation',h,true);
+  }catch(e){log('Brújula no disponible.')}
+}
+
+// geocodificación inversa (OpenStreetMap Nominatim)
+async function calle(lat,lon){
+  const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=es&lat=${lat}&lon=${lon}`);
+  if(!r.ok)throw new Error('geo');const j=await r.json();const a=j.address||{};
+  return {via:a.road||a.pedestrian||a.footway||a.path||'',num:a.house_number||'',barrio:a.suburb||a.neighbourhood||'',ciudad:a.city||a.town||a.village||''};
+}
+async function describir(){
+  if(!pos){decir('Todavía no tengo tu ubicación. Espera unos segundos.');return}
+  let m=''; try{
+    const c=await calle(pos.coords.latitude,pos.coords.longitude);
+    m=c.via?`Estás en <b>${c.via}</b>${c.num?', cerca del número '+c.num:''}${c.ciudad?', '+c.ciudad:''}.`:'No encuentro el nombre de la calle.';
+    ultimaCalle=c.via;
+  }catch(e){m='No puedo consultar el nombre de la calle ahora. Comprueba la conexión.'}
+  m+=rumbo!=null?` Miras hacia el <b>${nombreRumbo(rumbo)}</b>.`:' No tengo brújula.';
+  if(pos.coords.accuracy>40)m+=` Atención, el GPS es poco preciso, unos ${Math.round(pos.coords.accuracy)} metros.`;
+  decir(m);
+}
+
+// qué hay cerca (Overpass / OpenStreetMap)
+async function cerca(){
+  if(!pos){decir('Todavía no tengo tu ubicación.');return}
+  const {latitude:la,longitude:lo}=pos.coords;
+  const q=`[out:json][timeout:15];(node(around:60,${la},${lo})[highway=crossing];node(around:60,${la},${lo})[highway=traffic_signals];node(around:60,${la},${lo})[highway=bus_stop];way(around:50,${la},${lo})[highway=steps];node(around:40,${la},${lo})[kerb];);out center 40;`;
+  try{
+    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});
+    const j=await r.json();const out=[];
+    const dist=(a,b)=>{const R=6371000,t=Math.PI/180,x=(b-lo)*t*Math.cos(la*t),y=(a-la)*t;return Math.round(Math.hypot(x,y)*R)};
+    const rum=(a,b)=>{const t=Math.PI/180;return (Math.atan2((b-lo)*Math.cos(la*t),(a-la))/t+360)%360};
+    j.elements.forEach(e=>{
+      const a=e.lat??e.center?.lat,b=e.lon??e.center?.lon;if(a==null)return;
+      const t=e.tags||{};let n=null;
+      if(t.highway==='crossing')n='paso de peatones'+(t.crossing==='traffic_signals'?' con semáforo':'');
+      else if(t.highway==='traffic_signals')n='semáforo';
+      else if(t.highway==='bus_stop')n='parada de autobús';
+      else if(t.highway==='steps')n='escaleras';
+      else if(t.kerb)n='bordillo '+(t.kerb==='lowered'||t.kerb==='flush'?'rebajado':'alto');
+      if(n)out.push({n,d:dist(a,b),r:rum(a,b)});
+    });
+    out.sort((x,y)=>x.d-y.d);
+    if(!out.length)decir('No hay nada registrado cerca en el mapa. Eso no significa que no haya obstáculos.');
+    else decir('Cerca de ti, según el mapa: '+out.slice(0,5).map(o=>`${o.n} a ${o.d} metros hacia el ${nombreRumbo(o.r)}`).join('; ')+'.');
+  }catch(e){decir('No puedo consultar el mapa ahora. Comprueba la conexión.')}
+}
+
+// guía continua
+function iniciar(){
+  if(!navigator.geolocation){decir('Este dispositivo no tiene GPS.');return}
+  pedirBrujula();
+  watch=navigator.geolocation.watchPosition(p=>{pos=p},e=>{decir('No tengo permiso de ubicación o no hay señal GPS.')},{enableHighAccuracy:true,maximumAge:2000});
+  guia=true;$('bGuia').textContent='Parar guía';$('bGuia').classList.add('on');$('bGuia').setAttribute('aria-pressed','true');
+  decir('Guía activada. Buscando tu ubicación.');
+  setTimeout(describir,5000);
+  timer=setInterval(async()=>{
+    if(!pos)return;
+    const antes=ultimaCalle;let c=null;try{c=await calle(pos.coords.latitude,pos.coords.longitude)}catch(e){return}
+    if(c.via&&c.via!==antes){ultimaCalle=c.via;vib([200,100,200]);decir(`Ahora estás en <b>${c.via}</b>.`+(rumbo!=null?` Miras hacia el ${nombreRumbo(rumbo)}.`:''))}
+    else if(Date.now()-ultimaDir>2*parseInt($('int').value)){ultimaDir=Date.now();decir(`Sigues en <b>${c.via||'una vía sin nombre'}</b>`+(rumbo!=null?`, hacia el ${nombreRumbo(rumbo)}.`:'.'))}
+  },parseInt($('int').value));
+}
+function parar(){
+  if(watch!=null)navigator.geolocation.clearWatch(watch);clearInterval(timer);guia=false;
+  $('bGuia').textContent='Empezar guía';$('bGuia').classList.remove('on');$('bGuia').setAttribute('aria-pressed','false');decir('Guía parada.');
+}
+$('bGuia').onclick=()=>guia?parar():iniciar();
+$('bDonde').onclick=()=>{if(!watch&&!pos){iniciar()}else describir()};
+$('bCerca').onclick=cerca;
+
+// familiar
+$('bAyuda').onclick=()=>{
+  const n=tel.value.replace(/\D/g,'');
+  if(!pos){decir('Todavía no tengo tu ubicación.');return}
+  if(n.length<9){decir('Escribe antes el teléfono del familiar, con prefijo.');tel.focus();return}
+  const {latitude:la,longitude:lo}=pos.coords;
+  const msg=`Estoy aquí ahora: https://maps.google.com/?q=${la.toFixed(6)},${lo.toFixed(6)}`;
+  decir('Abriendo WhatsApp con tu ubicación. Pulsa enviar.');
+  location.href=`https://wa.me/${n}?text=${encodeURIComponent(msg)}`;
+};
+
+// cámara + detección de objetos (TensorFlow.js coco-ssd, se descarga al activar)
+function cargar(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
+$('bCam').onclick=async()=>{
+  if(cam){cam=false;clearInterval(camTimer);$('vid').srcObject?.getTracks().forEach(t=>t.stop());$('vid').style.display='none';$('bCam').classList.remove('on');decir('Cámara apagada.');return}
+  try{
+    decir('Cargando el detector. Puede tardar unos segundos.');
+    if(!modelo){await cargar('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js');await cargar('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');modelo=await cocoSsd.load()}
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    const v=$('vid');v.srcObject=st;v.style.display='block';await v.play();cam=true;$('bCam').classList.add('on');
+    decir('Cámara activa. Lleva el móvil delante, en vertical y a la altura del pecho. Es orientativo.');
+    const nom={person:'persona',bicycle:'bicicleta',car:'coche',motorcycle:'moto',bus:'autobús',truck:'camión','traffic light':'semáforo','stop sign':'señal de stop',bench:'banco','fire hydrant':'boca de incendios',dog:'perro',chair:'silla','potted plant':'maceta',backpack:'mochila',suitcase:'maleta'};
+    let ult={};
+    camTimer=setInterval(async()=>{
+      const pr=await modelo.detect(v);const W=v.videoWidth,H=v.videoHeight;const av=[];
+      pr.forEach(p=>{
+        if(p.score<0.6||!nom[p.class])return;
+        const [x,y,w,h]=p.bbox;const cx=(x+w/2)/W;const grande=(w*h)/(W*H);
+        if(grande<0.12)return; // solo objetos que ocupan buena parte de la imagen (cercanos)
+        const lado=cx<0.35?'a tu izquierda':cx>0.65?'a tu derecha':'delante';
+        const cerc=grande>0.35?'muy cerca':'cerca';
+        av.push({k:p.class+lado,t:`${nom[p.class]} ${cerc} ${lado}`});
+      });
+      const nuevos=av.filter(a=>!ult[a.k]||Date.now()-ult[a.k]>6000);
+      if(nuevos.length){nuevos.forEach(a=>ult[a.k]=Date.now());vib([300]);decir('Atención: '+nuevos.slice(0,2).map(a=>a.t).join(', '))}
+    },1200);
+  }catch(e){decir('No puedo usar la cámara o descargar el detector. Comprueba permisos y conexión.')}
+};
+speechSynthesis&&speechSynthesis.getVoices();
+</script></body></html>
